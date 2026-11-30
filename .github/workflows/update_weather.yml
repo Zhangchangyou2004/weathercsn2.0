@@ -1,0 +1,49 @@
+name: Auto Update Weather Data
+
+on:
+  schedule:
+    # 北京时间 10:00 (UTC 02:00)
+    - cron: '0 2 * * *'
+    # 北京时间 13:00 (UTC 05:00)
+    - cron: '0 5 * * *'
+    # 北京时间 16:00 (UTC 08:00)
+    - cron: '0 8 * * *'
+    # 北京时间 19:00 (UTC 11:00)
+    - cron: '0 11 * * *'
+    # 北京时间 22:00 (UTC 14:00)
+    - cron: '0 14 * * *'
+  # 允许你在网页上随时手动点击测试
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-weather:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v3
+
+      - name: 设置 Python 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+
+      - name: 安装依赖
+        run: pip install requests
+
+      - name: 运行爬虫
+        run: python fetch_weather.py
+
+      - name: 提交并推送最新数据
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add data.js weather.json
+          if ! git diff --staged --quiet; then
+            git commit -m "Auto-update weather data"
+            git push
+          else
+            echo "数据无变化，跳过提交"
+          fi
