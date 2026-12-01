@@ -2123,6 +2123,68 @@
       syncSelect(idx);
     });
   }
+
+  /* ------------------------------------------------------------------
+   * 意见反馈弹窗：顶栏按钮打开 → 实时字数 → 提交到 Bmob（User 表，
+   * type="feedback"）；空白内容拦截，成功/失败均关闭弹窗并 showToast
+   * ------------------------------------------------------------------ */
+  function initFeedback() {
+    var modal = document.getElementById("feedbackModal");
+    var btn = document.getElementById("feedbackBtn");
+    var input = document.getElementById("feedbackText");
+    var countEl = document.getElementById("charCount");
+    var cancelBtn = document.getElementById("feedbackCancel");
+    var submitBtn = document.getElementById("feedbackSubmit");
+    if (!modal || !btn || !input) { return; }
+
+    function open() {
+      modal.classList.add("show");
+      input.focus();
+    }
+    function close() {
+      modal.classList.remove("show");
+      input.value = "";
+      if (countEl) { countEl.textContent = "0/200"; }
+    }
+
+    btn.addEventListener("click", open);
+    if (cancelBtn) { cancelBtn.addEventListener("click", close); }
+    // 点击遮罩（内容区之外）也关闭
+    modal.addEventListener("click", function (e) {
+      if (e.target === modal) { close(); }
+    });
+    input.addEventListener("input", function () {
+      if (countEl) { countEl.textContent = input.value.length + "/200"; }
+    });
+
+    if (submitBtn) {
+      submitBtn.addEventListener("click", function () {
+        var content = input.value.trim();
+        if (!content) {
+          showToast("请先填写反馈内容");
+          return;
+        }
+        submitBtn.disabled = true;
+        fetch("https://api.bmobcloud.com/1/classes/User", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Bmob-Application-Id": "3903c5a9635eb4f959138bc8c1aab74d",
+            "X-Bmob-REST-API-Key": "fc7c77a1e3687c46f5375c4b11749992"
+          },
+          body: JSON.stringify({ content: content, type: "feedback" })
+        }).then(function () {
+          close();
+          showToast("感谢您的反馈！");
+        }).catch(function () {
+          close();
+          showToast("网络异常，反馈暂未送达");
+        }).then(function () {
+          submitBtn.disabled = false;
+        });
+      });
+    }
+  }
   /* ------------------------------------------------------------------
    * 全量渲染 + fadeIn 联动
    * ------------------------------------------------------------------ */
@@ -3078,6 +3140,7 @@
     // 刷新按钮位于顶栏（#app 之外，空态也不会被移除），始终绑定
     initRefresh();
     initLocate();
+    initFeedback();
 
     // 弧形时间轴心跳：每分钟重算一次（0.5s 缓动平滑移动，24:00 回起点）；
     // 实况页隐藏时 updateArc 内部直接跳过
