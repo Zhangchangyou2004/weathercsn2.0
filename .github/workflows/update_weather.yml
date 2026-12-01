@@ -2,16 +2,9 @@ name: Auto Update Weather Data
 
 on:
   schedule:
-    # 北京时间 10:00 (UTC 02:00)
-    - cron: '0 2 * * *'
-    # 北京时间 13:00 (UTC 05:00)
-    - cron: '0 5 * * *'
-    # 北京时间 16:00 (UTC 08:00)
-    - cron: '0 8 * * *'
-    # 北京时间 19:00 (UTC 11:00)
-    - cron: '0 11 * * *'
-    # 北京时间 22:00 (UTC 14:00)
-    - cron: '0 14 * * *'
+    # 错开整点高峰，每 2 小时的第 15 分钟运行一次（UTC时间）
+    # 对应北京时间：00:15, 02:15, 04:15, 06:15, 08:15, 10:15, 12:15, 14:15, 16:15, 18:15, 20:15, 22:15
+    - cron: '15 */2 * * *'
   # 允许你在网页上随时手动点击测试
   workflow_dispatch:
 
@@ -42,7 +35,7 @@ jobs:
           git config --local user.name "GitHub Action"
           git add data.js weather.json
           if ! git diff --staged --quiet; then
-            git commit -m "Auto-update weather data"
+            git commit -m "Auto-update weather data [skip ci]"
             git push
           else
             echo "数据无变化，跳过提交"
