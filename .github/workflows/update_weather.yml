@@ -36,7 +36,7 @@ jobs:
           git add data.js weather.json
           if ! git diff --staged --quiet; then
             git commit -m "Auto-update weather data [skip ci]"
-            git push
+            git push origin main -f
           else
             echo "数据无变化，跳过提交"
           fi
