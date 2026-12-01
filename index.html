@@ -401,6 +401,22 @@
 
   </main>
 
+  <!-- 通用 A-Z 城市选择面板（模态）：指数页对比槽等复用，DOM 必须在
+       app.js 之前存在，否则 openCityPicker 找不到挂载点直接 return -->
+  <div id="cityPicker" class="city-picker" aria-hidden="true">
+    <div class="city-picker-mask" data-picker-close></div>
+    <div class="city-picker-panel" role="dialog" aria-modal="true" aria-label="城市选择">
+      <div class="city-picker-head">
+        <h3 class="city-picker-title" id="cityPickerTitle">选择城市</h3>
+        <button type="button" class="city-picker-close" data-picker-close aria-label="关闭">&times;</button>
+      </div>
+      <div class="city-picker-body">
+        <div class="city-list-body" id="pickCityList"></div>
+        <div class="city-letter-nav" id="pickLetterNav" aria-label="字母快捷导航"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- 意见反馈弹窗 -->
   <div id="feedbackModal" class="feedback-modal">
     <div class="feedback-content">
