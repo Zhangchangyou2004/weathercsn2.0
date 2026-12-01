@@ -11,10 +11,10 @@
 | 场景 | 操作 |
 | --- | --- |
 | 看演示（已带数据快照） | 双击 `index.html`，浏览器打开即可，断网也能完整渲染 |
-| 页面内实时刷新（联网） | 点右上角刷新按钮：前端直连 Open-Meteo 并发抓取 34 城实况/预报/空气质量并重绘（约 3 秒，保留当前城市） |
+| 页面内实时刷新（联网） | 点右上角刷新按钮：前端直连 Open-Meteo 并发抓取 121 城实况/预报/空气质量并重绘（约 3 秒，保留当前城市） |
 | 刷新数据快照（联网） | `python fetch_weather.py`，重新生成 `weather.json` 与 `data.js`（约 1 分钟） |
 
-依赖：仅 Python 3.9+ 与 `requests`（`pip install requests`）。
+依赖：仅 Python 3.10+ 与 `requests`（`pip install requests`）。
 
 ---
 
