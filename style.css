@@ -930,6 +930,13 @@ html[data-theme="light"] .app-tab::before { background: linear-gradient(135deg, 
 
 .city-btn.selected { color: var(--accent); font-weight: 600; background: var(--accent-soft); }
 
+/* 置灰项（订阅面板中已订阅的城市）：不可点、名字后带标记 */
+.city-btn.is-disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 /* 右侧字母导航条：固定贴右，A-Z + # 竖排 */
 .city-letter-nav {
   position: absolute;

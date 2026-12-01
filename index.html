@@ -345,8 +345,9 @@
       </div>
     </section>
 
-    <!-- Tab 4 · 对比：全宽城市列表（最大 1200px 居中），100 城默认全部展示。
-         折叠逻辑已彻底移除（按钮与折叠类均已删除）。
+    <!-- Tab 4 · 对比：全宽城市列表（最大 1200px 居中）。
+         订阅制：默认只展示当前定位/主城市一张卡；通过顶部「订阅城市」
+         下拉添加（上限 3 个，存 localStorage），已订阅卡片可点 × 移除。
          行点击 / Enter → app.js 选中该城并跳转「图表」页。 -->
     <section class="app-page" id="page-compare" role="tabpanel" aria-labelledby="tab-compare">
       <div class="page-body">
@@ -355,6 +356,14 @@
           <div id="chinaMap" style="width: 100%; height: 500px; margin-bottom: 30px; border-radius: 16px; overflow: hidden;"></div>
           <article class="card card-compare" id="cardCompare" data-reveal>
             <header class="card-head"><h2>全国气象空间分布</h2></header>
+            <!-- 订阅城市入口：与搜索城市共用 A-Z 选择面板（openCityPicker），
+                 已订阅城市置灰标记「已订阅」、当前城市不出现；满 3 个后入口置灰提示上限 -->
+            <div class="compare-subscribe" id="compareSubscribe">
+              <span class="compare-sub-label">订阅城市：</span>
+              <button type="button" class="compare-trigger" id="compareSubscribeBtn"
+                      aria-haspopup="dialog" aria-label="订阅对比城市">选择城市…</button>
+              <span class="compare-sub-hint" id="compareSubHint" role="status" aria-live="polite"></span>
+            </div>
             <div class="compare-list" id="compareList"></div>
           </article>
         </div>
@@ -432,6 +441,10 @@
     </div>
   </div>
 
+  <!-- Bmob 浏览器 JS SDK（city_weather 众包写入通道，需先于 app.js 加载）。
+       unpkg 失败时自动切 jsdelivr；两者都失败则 app.js 降级为 REST 通道 -->
+  <script src="https://unpkg.com/hydrogen-js-sdk@2.7.3/dist/Bmob-2.7.3.min.js"
+    onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/hydrogen-js-sdk@2.7.3/dist/Bmob-2.7.3.min.js'"></script>
   <!-- 数据快照（fetch_weather.py 生成，含 WEATHER_DATA / WEATHER_EVENTS /
        WEATHER_META）→ 渲染逻辑；点刷新按钮才会向 Open-Meteo 发实时请求 -->
   <script src="data.js"></script>
