@@ -128,6 +128,9 @@
 })();
   var DATA = window.WEATHER_DATA;
   var META = window.WEATHER_META;
+  // 最近一次单城实时刷新成功的时刻（仅供页脚右侧展示）。
+  // 绝不回写 WEATHER_META ——基准快照时间只认 data.js 的 generated_at_local
+  var lastLiveUpdateTime = null;
   var REDUCED = window.matchMedia &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var THEME_KEY = "weathermsn-theme";
@@ -287,33 +290,53 @@
     "日喀则": [29.2670, 88.8806],
     "林芝": [29.6490, 94.3614],
     "哈密": [42.8192, 93.5152],
-    "昌吉": [44.0144, 87.3082]
+    "昌吉": [44.0144, 87.3082],
+    "克拉玛依": [45.5798, 84.8892],
+    "库尔勒": [41.7258, 86.1746],
+    "阿克苏": [41.1707, 80.2606],
+    "石河子": [44.3054, 86.0804],
+    "阿图什": [39.7161, 76.1684],
+    "博乐": [44.9058, 82.0747],
+    "塔城": [46.7463, 82.9857],
+    "和田": [37.1143, 79.9225],
+    "库车": [41.7179, 82.9626],
+    "新源": [43.4347, 83.2611],
+    "莎车": [38.4162, 77.2406],
+    "奇台": [44.0226, 89.5913],
+    "奎屯": [44.4236, 84.9036],
+    "五家渠": [44.1679, 87.5263],
+    "阿拉尔": [40.5479, 81.2805],
+    "图木舒克": [39.8686, 79.0735],
+    "北屯": [47.3547, 87.8247],
+    "铁门关": [41.8272, 85.6694],
+    "双河": [44.8405, 82.3536]
   };
 
-  /* 城市名 → 拼音首字母（102 城手工映射，不引入拼音库；
+  /* 城市名 → 拼音首字母（121 城手工映射，不引入拼音库；
      表外城市归入 "#" 组）。用于城市选择面板的 A-Z 分组。 */
   var CITY_INITIALS = {
-    "阿勒泰": "A", "北京": "B", "保定": "B", "包头": "B", "北海": "B", "宝鸡": "B",
+    "阿勒泰": "A", "阿克苏": "A", "阿图什": "A", "阿拉尔": "A",
+    "北京": "B", "保定": "B", "包头": "B", "北海": "B", "宝鸡": "B", "博乐": "B", "北屯": "B",
     "成都": "C", "重庆": "C", "长沙": "C", "承德": "C", "长春": "C", "常州": "C", "昌吉": "C",
     "大连": "D", "东莞": "D", "大同": "D", "大庆": "D", "大理": "D", "敦煌": "D",
     "佛山": "F", "福州": "F",
     "广州": "G", "贵阳": "G", "桂林": "G",
     "杭州": "H", "哈尔滨": "H", "呼和浩特": "H", "合肥": "H", "黄山": "H",
-    "惠州": "H", "海口": "H", "哈密": "H",
+    "惠州": "H", "海口": "H", "哈密": "H", "和田": "H",
     "吉林": "J", "嘉兴": "J", "金华": "J", "九江": "J", "景德镇": "J", "济南": "J",
     "九寨沟": "J",
-    "昆明": "K", "开封": "K", "喀什": "K",
+    "昆明": "K", "开封": "K", "喀什": "K", "克拉玛依": "K", "库尔勒": "K", "库车": "K", "奎屯": "K",
     "拉萨": "L", "连云港": "L", "洛阳": "L", "乐山": "L", "丽江": "L", "兰州": "L", "林芝": "L",
     "牡丹江": "M", "漠河": "M", "绵阳": "M",
     "南京": "N", "宁波": "N", "南昌": "N", "南通": "N", "南阳": "N", "南宁": "N",
-    "青岛": "Q", "泉州": "Q", "秦皇岛": "Q",
+    "青岛": "Q", "泉州": "Q", "秦皇岛": "Q", "奇台": "Q",
     "日喀则": "R",
     "上海": "S", "深圳": "S", "三亚": "S", "苏州": "S", "沈阳": "S", "石家庄": "S",
-    "唐山": "S", "绍兴": "S", "汕头": "S",
-    "天津": "T", "太原": "T", "泰安": "T", "吐鲁番": "T",
+    "唐山": "S", "绍兴": "S", "汕头": "S", "石河子": "S", "莎车": "S", "双河": "S",
+    "天津": "T", "太原": "T", "泰安": "T", "吐鲁番": "T", "塔城": "T", "图木舒克": "T", "铁门关": "T",
     "武汉": "W", "乌鲁木齐": "W", "无锡": "W", "温州": "W", "芜湖": "W", "武夷山": "W",
-    "威海": "W",
-    "西安": "X", "厦门": "X", "徐州": "X", "襄阳": "X", "西双版纳": "X", "西宁": "X",
+    "威海": "W", "五家渠": "W",
+    "西安": "X", "厦门": "X", "徐州": "X", "襄阳": "X", "西双版纳": "X", "西宁": "X", "新源": "X",
     "烟台": "Y", "延吉": "Y", "扬州": "Y", "宜昌": "Y", "延安": "Y", "银川": "Y",
     "伊宁": "Y",
     "郑州": "Z", "张家口": "Z", "舟山": "Z", "漳州": "Z", "张家界": "Z", "珠海": "Z",
@@ -863,23 +886,35 @@
 
   function renderFooterMeta() {
     var el = document.getElementById("footerMeta");
+    var srcEl = document.getElementById("footerSource");
+    // 基准快照时间只读 data.js 原始值，前端永不篡改
+    var raw = window.WEATHER_META || {};
+    var snap = (raw.generated_at_local !== null && raw.generated_at_local !== undefined &&
+        raw.generated_at_local !== "")
+      ? String(raw.generated_at_local)
+      : (raw.generated_at ? formatLocal(raw.generated_at) : null);
+    var snapHHMM = (snap && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(snap)) ? snap.slice(11, 16) : "";
+
+    if (srcEl) {
+      srcEl.textContent = "Data: Open-Meteo · 基准数据" + (snapHHMM ? " " + snapHHMM : "");
+    }
+
     if (!el) { return; }
     var meta = META || {};
 
     var count = (meta.city_count !== null && meta.city_count !== undefined)
       ? meta.city_count
       : (Array.isArray(DATA) ? DATA.length : 0);
-    var when = (meta.generated_at_local !== null && meta.generated_at_local !== undefined &&
-        meta.generated_at_local !== "")
-      ? String(meta.generated_at_local)
-      : (meta.generated_at ? formatLocal(meta.generated_at) : null);
+    var live = lastLiveUpdateTime
+      ? pad2(lastLiveUpdateTime.getHours()) + ":" + pad2(lastLiveUpdateTime.getMinutes())
+      : snapHHMM;
 
     el.textContent = "";
     var line = document.createElement("span");
-    line.textContent = count + " 座城市 · 数据更新于 " + (when || "—");
+    line.textContent = count + " 座城市 · 实时更新于 " + (live || "—");
     el.appendChild(line);
 
-    var ts = meta.generated_at ? new Date(meta.generated_at).getTime() : NaN;
+    var ts = raw.generated_at ? new Date(raw.generated_at).getTime() : NaN;
     if (!isNaN(ts)) {
       var ageMs = Date.now() - ts;
       var cls = null;
@@ -1786,6 +1821,7 @@
       geo: {
         map: "china",
         roam: true,
+        scaleLimit: { min: 1, max: 10 },   // 最小不可再缩小，防止地图缩成小点
         zoom: 1.15,
         label: { show: false },
         itemStyle: {
@@ -2983,12 +3019,8 @@
       fetchLiveCity(city.name).then(function (fresh) {
         replaceCityData(fresh);
         renderAll(state.cityIndex, false);   // 同城刷新：对比列保持不动
-        if (META) {                          // Footer 时效跟随手动刷新
-          META.generated_at = new Date().toISOString();
-          META.generated_at_local = formatLocal(META.generated_at);
-          META.source = "Open-Meteo（单城实时）";
-          renderFooterMeta();
-        }
+        lastLiveUpdateTime = new Date();     // 仅记录实时刷新时刻，不动基准时间
+        renderFooterMeta();
       }).catch(function (err) {
         showRefreshError(err);
       }).then(function () {
@@ -3014,6 +3046,8 @@
 
       fetchLiveCity(targetName).then(function (fresh) {
         replaceCityData(fresh);
+        lastLiveUpdateTime = new Date();
+        renderFooterMeta();
         var now = currentCity();
         // 防乱跳：仍停留在同一座城市才重绘
         if (state.cityIndex === targetIdx && now && now.name === targetName) {
