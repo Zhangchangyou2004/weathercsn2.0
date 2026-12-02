@@ -930,12 +930,9 @@ html[data-theme="light"] .app-tab::before { background: linear-gradient(135deg, 
 
 .city-btn.selected { color: var(--accent); font-weight: 600; background: var(--accent-soft); }
 
-/* 置灰项（订阅面板中已订阅的城市）：不可点、名字后带标记 */
-.city-btn.is-disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-  pointer-events: none;
-}
+/* 标记项（订阅面板中已订阅的城市）：降低透明度但保持可点，
+   点击后由 addSubscribedCity 校验提示「已订阅」 */
+.city-btn.is-marked { opacity: 0.55; }
 
 /* 右侧字母导航条：固定贴右，A-Z + # 竖排 */
 .city-letter-nav {
@@ -2867,3 +2864,146 @@ body.sky-thunder .sky-precip::after,
 .feedback-footer button { padding: 6px 12px; border-radius: 6px; border: none; cursor: pointer; margin-left: 8px; }
 #feedbackCancel { background: transparent; color: var(--text-dim); }
 #feedbackSubmit { background: var(--accent); color: #fff; }
+
+/* ---- 订阅批量入口按钮（解锁后显示，无下拉箭头） ---- */
+.compare-batch-btn {
+  padding: 7px 12px;
+  border: 1px solid var(--btn-border);
+  border-radius: 10px;
+  background: var(--btn-bg);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.compare-batch-btn:hover { border-color: var(--accent); }
+.compare-batch-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- 通用 A-Z 面板的批量模式底部操作条 ---- */
+.city-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--tip-border);
+}
+.city-picker-footer[hidden] { display: none; }
+.city-picker-count { font-size: 12.5px; color: var(--text-dim); }
+.city-picker-actions { display: flex; gap: 10px; }
+.city-picker-btn {
+  padding: 7px 14px;
+  border: 1px solid var(--btn-border);
+  border-radius: 9px;
+  background: var(--btn-bg);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.city-picker-btn:hover { border-color: var(--accent); }
+.city-picker-btn.is-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.city-picker-btn.is-primary:hover { filter: brightness(1.08); }
+
+/* ---- 订阅上限 / 卡密解锁弹窗（与反馈弹窗同一视觉语言） ---- */
+.unlock-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+}
+.unlock-modal.show { display: flex; }
+.unlock-card {
+  width: 90%;
+  max-width: 380px;
+  padding: 20px;
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+}
+.unlock-state h3 { margin: 0 0 10px; font-size: 16px; }
+.unlock-desc { margin: 0 0 16px; font-size: 13px; line-height: 1.6; color: var(--text-dim); }
+.unlock-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.unlock-btn {
+  padding: 7px 14px;
+  border: 1px solid var(--btn-border);
+  border-radius: 8px;
+  background: var(--btn-bg);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.unlock-btn:hover { border-color: var(--accent); }
+.unlock-btn.is-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.unlock-btn.is-primary:hover { filter: brightness(1.08); }
+.unlock-btn:disabled { opacity: 0.55; cursor: default; }
+.unlock-input-wrap { position: relative; margin: 4px 0 2px; }
+.unlock-input-wrap input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 40px 9px 12px;
+  border: 1px solid var(--item-border);
+  border-radius: 10px;
+  background: var(--item-bg);
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+}
+.unlock-input-wrap input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.unlock-input-wrap input::placeholder { color: var(--text-dim); }
+/* 聚焦即隐藏提示文字（部分环境下 focus 事件不派发，用 CSS 兜底） */
+.unlock-input-wrap input:focus::placeholder { color: transparent; }
+.unlock-eye {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.unlock-eye:hover { background: var(--accent-soft); color: var(--text); }
+.unlock-eye:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 眼睛图标：i 元素统一字号/不倾斜，两个图标互斥显示由 JS 切 inline display */
+.eye-btn i {
+  display: inline-block;
+  font-style: normal;
+  font-size: 15px;
+  line-height: 1;
+  pointer-events: none;
+}
+.unlock-error { min-height: 18px; margin: 2px 0 10px; font-size: 12.5px; color: #f87171; }
+
+/* 对比列表：当前主城市名旁的小标记（仅 data-isCurrent 行渲染，订阅城市不渲染）。
+   复用 accent token：淡底 + 同色文字，圆角胶囊，尺寸小到不占额外布局空间 */
+.compare-current-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  vertical-align: middle;
+  white-space: nowrap;
+}

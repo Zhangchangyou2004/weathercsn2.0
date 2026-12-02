@@ -356,12 +356,17 @@
           <div id="chinaMap" style="width: 100%; height: 500px; margin-bottom: 30px; border-radius: 16px; overflow: hidden;"></div>
           <article class="card card-compare" id="cardCompare" data-reveal>
             <header class="card-head"><h2>全国气象空间分布</h2></header>
-            <!-- 订阅城市入口：与搜索城市共用 A-Z 选择面板（openCityPicker），
-                 已订阅城市置灰标记「已订阅」、当前城市不出现；满 3 个后入口置灰提示上限 -->
+            <!-- 订阅城市入口：与搜索城市共用 A-Z 选择面板（openCityPicker）。
+                 游客最多订阅 2 个，满额点击入口弹出解锁弹窗；解锁后不限数量，
+                 并显示「批量订阅 / 批量删除」入口（其余位置不出现解锁按钮）。
+                 已订阅城市带标记但仍可点，点击后提示「已订阅」；
+                 点击下方订阅卡片可将其升为当前城市 -->
             <div class="compare-subscribe" id="compareSubscribe">
               <span class="compare-sub-label">订阅城市：</span>
               <button type="button" class="compare-trigger" id="compareSubscribeBtn"
                       aria-haspopup="dialog" aria-label="订阅对比城市">选择城市…</button>
+              <button type="button" class="compare-batch-btn" id="batchSubscribeBtn" hidden>批量订阅</button>
+              <button type="button" class="compare-batch-btn" id="batchRemoveBtn" hidden>批量删除</button>
               <span class="compare-sub-hint" id="compareSubHint" role="status" aria-live="polite"></span>
             </div>
             <div class="compare-list" id="compareList"></div>
@@ -423,6 +428,17 @@
         <div class="city-list-body" id="pickCityList"></div>
         <div class="city-letter-nav" id="pickLetterNav" aria-label="字母快捷导航"></div>
       </div>
+      <!-- 批量模式底部操作条（单选模式隐藏）：勾选不关闭列表，
+           确认后用选中集合，取消/遮罩/Esc 直接丢弃本次勾选 -->
+      <div class="city-picker-footer" id="cityPickerFooter" hidden>
+        <span class="city-picker-count" id="cityPickerCount"></span>
+        <div class="city-picker-actions">
+          <button type="button" class="city-picker-btn" id="cityPickerSelectAll"
+                  aria-pressed="false">全选</button>
+          <button type="button" class="city-picker-btn" id="cityPickerCancel">取消</button>
+          <button type="button" class="city-picker-btn is-primary" id="cityPickerConfirm">确认</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -438,6 +454,43 @@
           <button id="feedbackSubmit" type="button">提交</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- 订阅上限 / 卡密解锁弹窗（唯一解锁入口，仅游客满 2 个时由订阅入口触发）。
+       两种状态：limit 上限提示 → key 卡密输入（见 app.js initUnlockModal）。
+       本地解锁标记可被控制台篡改，生产环境应把卡密校验放到云函数 -->
+  <div id="unlockModal" class="unlock-modal" aria-hidden="true">
+    <div class="unlock-mask" data-unlock-close></div>
+    <div class="unlock-card" role="dialog" aria-modal="true" aria-labelledby="unlockLimitTitle">
+      <!-- 状态一：上限提示 -->
+      <section class="unlock-state" data-unlock-state="limit">
+        <h3 id="unlockLimitTitle">已达订阅上限</h3>
+        <p class="unlock-desc">游客最多订阅 2 个城市。可先移除已订阅城市，或解锁 VIP 解除数量限制。</p>
+        <div class="unlock-actions">
+          <button type="button" class="unlock-btn" id="unlockRemoveEntry">移除已订阅</button>
+          <button type="button" class="unlock-btn is-primary" id="unlockOpenKey">解锁VIP限制</button>
+        </div>
+      </section>
+      <!-- 状态二：卡密输入（placeholder 聚焦消失；眼睛切换明/密文） -->
+      <section class="unlock-state" data-unlock-state="key" hidden>
+        <h3>输入 VIP 卡密</h3>
+        <div class="unlock-input-wrap">
+          <input type="password" id="unlockKeyInput" autocomplete="off" spellcheck="false"
+                 placeholder="联系张长有获取VIP卡密" aria-label="VIP卡密">
+          <!-- 眼睛按钮：容器固定、内部两个 i 图标只切 display，不动态增删 DOM -->
+          <button type="button" class="unlock-eye eye-btn" id="unlockEye"
+                  aria-label="显示卡密" aria-pressed="false">
+            <i class="eye-open" style="display:none;">👁</i>
+            <i class="eye-close">🙈</i>
+          </button>
+        </div>
+        <p class="unlock-error" id="unlockError" role="alert"></p>
+        <div class="unlock-actions">
+          <button type="button" class="unlock-btn" id="unlockBack">返回</button>
+          <button type="button" class="unlock-btn is-primary" id="unlockVerify">验证</button>
+        </div>
+      </section>
     </div>
   </div>
 

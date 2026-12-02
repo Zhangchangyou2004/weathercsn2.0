@@ -12,7 +12,8 @@
  *     slideUpFade 入场动画）；切到「图表」页时重绘趋势折线（隐藏态宽度
  *     为 0，可见后才能测量），切回「实况」页时重算弧形时间轴坐标；
  *   · 城市对比行（renderCompare 输出 data-index）：点击 / Enter / 空格
- *     选中该城并 renderAll 全量重绘，随后 switchTab 跳转「图表」页；
+ *     订阅行 → 该城升为当前城市（旧当前城市进订阅列表）；当前城市行
+ *     → renderAll 全量重绘并跳转「图表」页；
  *   · 实况页弧形时间轴（updateArc）：按本地时刻 00:00→24:00 全天循环
  *     计算进度 (时*60+分)/1440，沿 SVG 弧线 getPointAtLength 定位
  *     #arcIcon（CSS 画太阳/月亮/云，只动 transform，0.5s 缓动），
@@ -134,7 +135,6 @@
       color: var(--text-dim) !important;
     }
     #compareSubscribeBtn { max-width: 180px !important; }
-    #compareSubscribeBtn:disabled { opacity: 0.45 !important; cursor: not-allowed !important; }
     .compare-sub-hint { font-size: 13px !important; color: var(--accent) !important; }
     /* 已订阅卡片的移除按钮（定位城市不渲染此按钮） */
     .compare-remove {
@@ -212,6 +212,8 @@
   var BMOB_APP_ID = "3903c5a9635eb4f959138bc8c1aab74d";
   var BMOB_API_KEY = "fc7c77a1e3687c46f5375c4b11749992";
   var BMOB_CLASSES_URL = "https://api.bmobcloud.com/1/classes/city_weather";
+  /* VIP 卡密表：仅做 key 精确匹配查询（密钥本身只存在 Bmob，不写进前端代码） */
+  var BMOB_AUTH_URL = "https://api.bmobcloud.com/1/classes/auth_key";
   var BMOB_HEADERS = {
     "Content-Type": "application/json",
     "X-Bmob-Application-Id": BMOB_APP_ID,
@@ -1721,19 +1723,46 @@
   }
 
   /* ------------------------------------------------------------------
-   * 城市对比（订阅制）：列表 = 定位城市（当前主城市，永远首位、不可移除）
-   * + 已订阅城市（上限 3 个，localStorage 持久化，key = "subscribedCities"）。
-   * 只渲染这几行，不再一次性铺满 121 城。
-   * 每行带 data-index，由 #app 上的事件委托（bindPageDelegation）接管：
-   * 点击 / Enter / 空格 → renderAll 选中该城 → switchTab 跳转「图表」页。
+   * 城市对比（订阅制）：列表 = 当前主城市（永远首位、不可移除）
+   * + 已订阅城市（游客上限 2 个，localStorage 持久化，key = "subscribedCities"）。
+   * 订阅列表永不包含当前主城市；点击订阅卡片 = 该城升为当前主城市，
+   * 旧当前城市追加进订阅列表（先进先出，超限移除最早加入项）。
+   * 卡密解锁后不限订阅数量（见下方 window.setSubscribeUnlocked 接入点）。
    * ------------------------------------------------------------------ */
   var SUBSCRIBE_KEY = "subscribedCities";
-  var SUBSCRIBE_MAX = 3;
+  var UNLOCK_KEY = "vipUnlocked";   // 本地解锁标记（"1" = 已解锁）
+  var SUBSCRIBE_MAX = 2;         // 游客模式上限；解锁后不限制
   var subscribedCities = null;   // 延迟到数据就绪后读取缓存
   var subHintTimer = null;
 
-  /** 读订阅名单：过滤 DATA 中不存在的城市、去重、超出上限只取前 3 个。
-   *  localStorage 不可用（隐私模式）或内容损坏时返回空数组，不影响页面。 */
+  /* 解锁状态来自 localStorage（try-catch 容错：隐私模式按未解锁处理）。
+     ⚠️ 本地标记可被任何人在控制台篡改，仅用于课程演示的轻量限制；
+     生产环境必须把卡密校验放到 Bmob 云函数（服务端）执行，客户端只收结果。 */
+  var subscribeUnlocked = false;
+  try { subscribeUnlocked = window.localStorage.getItem(UNLOCK_KEY) === "1"; } catch (e) {
+    subscribeUnlocked = false;
+  }
+
+  function subscribeLimit() {
+    return subscribeUnlocked ? Infinity : SUBSCRIBE_MAX;
+  }
+
+  /** 解锁状态接入：on=true 解除数量限制并落盘；on=false 回到游客上限
+   *  （超出部分按先进先出保留最早加入的）。 */
+  window.setSubscribeUnlocked = function (on) {
+    subscribeUnlocked = !!on;
+    try { window.localStorage.setItem(UNLOCK_KEY, on ? "1" : "0"); } catch (e) {
+      /* 隐私模式写盘失败，仅本次会话生效 */
+    }
+    var subs = getSubscribedCities();
+    while (subs.length > subscribeLimit()) { subs.shift(); }
+    saveSubscribedCities(subs);
+    renderCompare(currentCity());
+  };
+
+  /** 读订阅名单：过滤 DATA 中不存在的城市、去重；游客模式只保留
+   *  最早加入的前 2 个（解锁后不限）。localStorage 不可用（隐私模式）
+   *  或内容损坏时返回空数组，不影响页面。 */
   function loadSubscribedCities() {
     try {
       var raw = window.localStorage.getItem(SUBSCRIBE_KEY);
@@ -1741,11 +1770,17 @@
       var arr = JSON.parse(raw);
       if (!Array.isArray(arr)) { return []; }
       var out = [];
-      for (var i = 0; i < arr.length && out.length < SUBSCRIBE_MAX; i++) {
+      var limit = subscribeLimit();
+      for (var i = 0; i < arr.length && out.length < limit; i++) {
         var nm = arr[i];
         if (typeof nm === "string" && cityIndexByName(nm) >= 0 && out.indexOf(nm) < 0) {
           out.push(nm);
         }
+      }
+      /* 锁定态（未解锁 / 解锁标记被清）时把超限部分同步回存盘，
+         避免刷新后 localStorage 仍残留 3+ 订阅导致下次解锁又冒出来 */
+      if (out.length !== arr.length) {
+        try { window.localStorage.setItem(SUBSCRIBE_KEY, JSON.stringify(out)); } catch (e2) { /* 忽略 */ }
       }
       return out;
     } catch (e) {
@@ -1753,10 +1788,10 @@
     }
   }
 
-  /** 写订阅名单：隐私模式抛错时忽略 —— 内存数组仍在本会话生效。 */
+  /** 写订阅名单：游客模式裁到上限；隐私模式抛错时忽略 —— 内存数组仍在本会话生效。 */
   function saveSubscribedCities(list) {
     try {
-      window.localStorage.setItem(SUBSCRIBE_KEY, JSON.stringify(list.slice(0, SUBSCRIBE_MAX)));
+      window.localStorage.setItem(SUBSCRIBE_KEY, JSON.stringify(list.slice(0, subscribeLimit())));
     } catch (e) { /* 仅本次会话保留，不阻断页面 */ }
   }
 
@@ -1783,14 +1818,22 @@
     }
   }
 
-  /** 对比模块渲染：定位城市在首位，订阅城市依次在后；只计算这几行的
-   *  温度区间做进度条比例（样式与行结构保持原实现）。 */
+  /** 对比模块渲染：当前主城市在首位，订阅城市依次在后；只计算这几行的
+   *  温度区间做进度条比例（样式与行结构保持原实现）。
+   *  渲染前剔除与当前城市同名的订阅项，保证订阅列表永远不含当前城市
+   *  （定位按钮切换时只过滤这一项，其余订阅全部保留、不额外删除）。 */
   function renderCompare(city) {
     var list = document.getElementById("compareList");
     if (!list) { return; }
 
     var subs = getSubscribedCities();
     var curName = (city && city.name) ? city.name : (currentCity() ? currentCity().name : "");
+    var pruned = subs.filter(function (nm) { return nm !== curName; });
+    if (pruned.length !== subs.length) {
+      subscribedCities = pruned;
+      saveSubscribedCities(pruned);
+    }
+    subs = pruned;
 
     // 定位城市取不到（无效数据）时不出现在列表；订阅城市跳过与定位城市重名的项
     var names = curName ? [curName] : [];
@@ -1833,11 +1876,17 @@
       row.setAttribute("data-index", r.index);
       row.style.cssText = "display:flex !important; flex-direction:row !important; align-items:center !important; width:100% !important; min-height:70px !important; padding:10px 24px !important; margin-bottom:10px !important; background:rgba(255,255,255,0.06) !important; border-radius:12px !important; cursor:pointer !important; box-sizing:border-box !important; opacity:1 !important; visibility:visible !important;";
 
-      // 创建左侧城市名
+      // 创建左侧城市名（当前主城市名后追加「当前」小标记，订阅城市不渲染）
       var nameSpan = document.createElement("span");
       nameSpan.className = "compare-name";
       nameSpan.textContent = r.name;
-      nameSpan.style.cssText = "width:110px !important; flex-shrink:0 !important; color:var(--text-strong) !important; font-size:20px !important; font-weight:700 !important; text-align:left !important; opacity:1 !important;";
+      nameSpan.style.cssText = "width:118px !important; flex-shrink:0 !important; color:var(--text-strong) !important; font-size:20px !important; font-weight:700 !important; text-align:left !important; opacity:1 !important;";
+      if (r.isCurrent) {
+        var curTag = document.createElement("span");
+        curTag.className = "compare-current-tag";
+        curTag.textContent = "当前";
+        nameSpan.appendChild(curTag);
+      }
 
       // 创建右侧区域
       var rightDiv = document.createElement("div");
@@ -1881,30 +1930,56 @@
     renderCompareSubscribeUI();
   }
 
-  /** 订阅入口 UI：满 3 个时入口按钮置灰并提示上限；
-   *  具体选城走与搜索城市一致的 A-Z 面板（openCityPicker）。 */
+  /** 订阅入口 UI：入口始终可点（满额时点击给解锁提示，而不是置灰）；
+   *  选城走与搜索城市一致的 A-Z 面板（openCityPicker）。 */
   function renderCompareSubscribeUI() {
     var btn = document.getElementById("compareSubscribeBtn");
     if (!btn) { return; }
-    var full = getSubscribedCities().length >= SUBSCRIBE_MAX;
-    btn.disabled = full;
-    btn.textContent = full ? "已达上限（3个）" : "选择城市…";
-    btn.title = full ? "已达订阅上限（3个）" : "点击选择要订阅的对比城市";
+    btn.textContent = "选择城市…";
+    btn.title = subscribeUnlocked
+      ? "选择要订阅的对比城市（已解锁，不限数量）"
+      : "订阅对比城市（游客上限 " + SUBSCRIBE_MAX + " 个）";
+    /* 批量入口仅解锁后出现（游客连上限提示弹窗都只在第 3 个时触发） */
+    var bSub = document.getElementById("batchSubscribeBtn");
+    var bDel = document.getElementById("batchRemoveBtn");
+    if (bSub) { bSub.hidden = !subscribeUnlocked; }
+    if (bDel) { bDel.hidden = !subscribeUnlocked; }
   }
 
-  /** 添加订阅：校验重复 / 上限 → 追加 → 落盘 → 局部重绘（不整页刷新） */
+  /** 添加订阅：当前城市 / 重复 / 游客满额 一律拦截并提示；
+   *  通过后按加入顺序追加 → 落盘 → 局部重绘（不整页刷新）。 */
   function addSubscribedCity(name) {
     var subs = getSubscribedCities();
     var curName = currentCity() ? currentCity().name : "";
     if (!name) { showSubscribeHint("请先选择要订阅的城市"); return; }
     if (cityIndexByName(name) < 0) { showSubscribeHint("该城市暂无数据"); return; }
-    if (name === curName) { showSubscribeHint("当前城市已在列表中"); return; }
+    if (name === curName) { showSubscribeHint("不能订阅当前城市"); return; }
     if (subs.indexOf(name) >= 0) { showSubscribeHint("该城市已订阅"); return; }
-    if (subs.length >= SUBSCRIBE_MAX) { showSubscribeHint("已达订阅上限（3个）"); return; }
+    if (!subscribeUnlocked && subs.length >= SUBSCRIBE_MAX) {
+      openUnlockModal("limit");
+      return;
+    }
     subs.push(name);
     saveSubscribedCities(subs);
     renderCompare(currentCity());
     showSubscribeHint("已订阅「" + name + "」");
+  }
+
+  /** 点击订阅卡片：该城升级为当前主城市，旧当前城市追加进订阅列表；
+   *  超限按先进先出移除最早加入的订阅（游客 2 个，解锁后不限）。
+   *  停留在对比页，只做局部数据切换。 */
+  function promoteSubscribedCity(name) {
+    var idx = cityIndexByName(name);
+    var curName = currentCity() ? currentCity().name : "";
+    var subs = getSubscribedCities();
+    var pos = subs.indexOf(name);
+    if (idx < 0 || !curName || name === curName || pos < 0) { return; }
+    subs.splice(pos, 1);                                   // 被点城市离开订阅列表，升为当前
+    if (subs.indexOf(curName) < 0) { subs.push(curName); } // 旧当前城市入列（最新加入）
+    while (subs.length > subscribeLimit()) { subs.shift(); } // 先进先出淘汰最早加入项
+    saveSubscribedCities(subs);
+    renderAll(idx, true);
+    syncSelect(idx);
   }
 
   /** 移除订阅：释放名额 → 落盘 → 局部重绘（定位城市不可移除） */
@@ -1916,6 +1991,174 @@
     saveSubscribedCities(subs);
     renderCompare(currentCity());
     showSubscribeHint("已移除「" + name + "」");
+  }
+
+  /* ==================================================================
+   * VIP 卡密解锁（三态弹窗：limit 上限提示 / key 卡密输入）
+   * 校验走 Bmob auth_key 表 where key=输入值 精确匹配，命中即解锁。
+   * ⚠️ 解锁标记只存 localStorage，可被控制台篡改；生产环境应把这段
+   *    查询迁到 Bmob 云函数，用 Master Key 在服务端校验并把结果签回。
+   * ================================================================== */
+
+  /** 查询卡密是否有效：命中 1 条即 true；网络/服务异常抛出由调用方提示。 */
+  function verifyVipKey(key) {
+    var where = encodeURIComponent(JSON.stringify({ key: key }));
+    var url = BMOB_AUTH_URL + "?where=" + where + "&limit=1";
+    return fetch(url, { method: "GET", headers: BMOB_HEADERS }).then(function (res) {
+      if (!res.ok) { throw new Error("HTTP " + res.status); }
+      return res.json();
+    }).then(function (data) {
+      return !!(data && Array.isArray(data.results) && data.results.length > 0);
+    });
+  }
+
+  var unlockModalEl = null;
+  var unlockBusy = false;
+
+  /** 打开解锁弹窗：state = "limit"（上限提示）| "key"（卡密输入）。 */
+  function openUnlockModal(state) {
+    unlockModalEl = unlockModalEl || document.getElementById("unlockModal");
+    if (!unlockModalEl) { return; }
+    showUnlockState(state || "limit");
+    var err = document.getElementById("unlockError");
+    if (err) { err.textContent = ""; }
+    unlockModalEl.classList.add("show");
+    unlockModalEl.setAttribute("aria-hidden", "false");
+  }
+
+  function showUnlockState(name) {
+    if (!unlockModalEl) { return; }
+    var states = unlockModalEl.querySelectorAll("[data-unlock-state]");
+    for (var i = 0; i < states.length; i++) {
+      states[i].hidden = states[i].getAttribute("data-unlock-state") !== name;
+    }
+    if (name === "key") {
+      var input = document.getElementById("unlockKeyInput");
+      var err = document.getElementById("unlockError");
+      if (err) { err.textContent = ""; }
+      if (input) {
+        input.value = "";
+        input.type = "password";
+        setUnlockEye(false);
+        /* 不自动聚焦：让灰色 placeholder「联系张长有获取VIP卡密」先露出，
+           用户点击输入框后由 focus 监听清空 placeholder 再输入 */
+      }
+    }
+  }
+
+  function closeUnlockModal() {
+    if (!unlockModalEl) { return; }
+    unlockModalEl.classList.remove("show");
+    unlockModalEl.setAttribute("aria-hidden", "true");
+    unlockBusy = false;
+    var btn = document.getElementById("unlockVerify");
+    if (btn) { btn.disabled = false; btn.textContent = "验证"; }
+  }
+
+  /** 眼睛图标：show=true 显示明文。
+   *  容器恒定、两个 i 图标只切 display（不增删 DOM）：
+   *  text → 显示 👁；password → 显示 🙈。 */
+  function setUnlockEye(show) {
+    var input = document.getElementById("unlockKeyInput");
+    var eye = document.getElementById("unlockEye");
+    if (!input || !eye) { return; }
+    input.type = show ? "text" : "password";
+    eye.setAttribute("aria-pressed", show ? "true" : "false");
+    eye.setAttribute("aria-label", show ? "隐藏卡密" : "显示卡密");
+    var open = eye.querySelector(".eye-open");
+    var close = eye.querySelector(".eye-close");
+    if (open) { open.style.display = show ? "" : "none"; }
+    if (close) { close.style.display = show ? "none" : ""; }
+  }
+
+  /** 提交卡密：命中 → 解锁并关窗；未命中 → 窗内「密钥无效」；异常 → 网络提示。 */
+  function submitUnlockKey() {
+    if (unlockBusy) { return; }
+    var input = document.getElementById("unlockKeyInput");
+    var err = document.getElementById("unlockError");
+    var btn = document.getElementById("unlockVerify");
+    var val = input ? input.value.trim() : "";
+    if (!val) { if (err) { err.textContent = "请输入卡密"; } return; }
+    unlockBusy = true;
+    if (btn) { btn.disabled = true; btn.textContent = "验证中…"; }
+    if (err) { err.textContent = ""; }
+    verifyVipKey(val).then(function (ok) {
+      unlockBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "验证"; }
+      if (ok) {
+        window.setSubscribeUnlocked(true);
+        closeUnlockModal();
+        showToast("解锁成功，订阅数量不再受限");
+      } else if (err) {
+        err.textContent = "密钥无效";
+      }
+    }, function () {
+      unlockBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = "验证"; }
+      if (err) { err.textContent = "网络异常，请稍后重试"; }
+    });
+  }
+
+  function initUnlockModal() {
+    unlockModalEl = document.getElementById("unlockModal");
+    if (!unlockModalEl) { return; }
+
+    unlockModalEl.addEventListener("click", function (e) {
+      if (e.target.closest("[data-unlock-close]")) { closeUnlockModal(); return; }
+      if (e.target.closest("#unlockRemoveEntry")) { closeUnlockModal(); return; } // 等同取消
+      if (e.target.closest("#unlockOpenKey")) { showUnlockState("key"); return; }
+      if (e.target.closest("#unlockBack")) { showUnlockState("limit"); return; }
+      if (e.target.closest("#unlockEye")) { setUnlockEye(document.getElementById("unlockKeyInput").type === "password"); return; }
+      if (e.target.closest("#unlockVerify")) { submitUnlockKey(); return; }
+    });
+
+    var input = document.getElementById("unlockKeyInput");
+    if (input) {
+      /* placeholder 聚焦时清空、失焦恢复（灰色提示文字仅在空闲时出现）。
+         点击额外兜底：部分无焦点环境不派发 focus 事件 */
+      var ph = input.getAttribute("placeholder");
+      var clearPh = function () { input.setAttribute("placeholder", ""); };
+      input.addEventListener("focus", clearPh);
+      input.addEventListener("click", clearPh);
+      input.addEventListener("blur", function () { input.setAttribute("placeholder", ph || ""); });
+      input.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); submitUnlockKey(); }
+      });
+    }
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && unlockModalEl.classList.contains("show")) { closeUnlockModal(); }
+    });
+  }
+
+  /** 批量订阅：过滤当前城市 / 无效名 / 已订阅后追加，一次落盘一次重绘。 */
+  function batchSubscribeCities(names) {
+    var subs = getSubscribedCities();
+    var curName = currentCity() ? currentCity().name : "";
+    var added = 0;
+    (names || []).forEach(function (nm) {
+      if (!nm || nm === curName || cityIndexByName(nm) < 0) { return; }
+      if (subs.indexOf(nm) >= 0) { return; }
+      subs.push(nm);
+      added++;
+    });
+    if (!added) { showSubscribeHint("没有可订阅的城市"); return; }
+    saveSubscribedCities(subs);
+    renderCompare(currentCity());
+    showSubscribeHint("已批量订阅 " + added + " 个城市");
+  }
+
+  /** 批量删除：只移除订阅列表里真实存在的项（当前城市不在列表中，天然安全）。 */
+  function batchRemoveCities(names) {
+    var subs = getSubscribedCities();
+    var pick = names || [];
+    var kept = subs.filter(function (nm) { return pick.indexOf(nm) < 0; });
+    var removed = subs.length - kept.length;
+    if (!removed) { showSubscribeHint("没有可删除的订阅"); return; }
+    subscribedCities = kept;
+    saveSubscribedCities(kept);
+    renderCompare(currentCity());
+    showSubscribeHint("已批量移除 " + removed + " 个城市");
   }
   /* ------------------------------------------------------------------
    * 全国空间分布（#page-compare 顶部）：ECharts 中国地图 + 经纬度散点，
@@ -2499,16 +2742,19 @@
 
   /** 按首字母分组生成城市列表 HTML（顶栏面板与通用选择器共用）。
    *  opts.noneLabel → 顶部追加「无（不展示）」按钮（data-name=""）；
-   *  opts.excludeName → 排除指定城市（如当前主城市）；
-   *  opts.disabledNames / opts.disabledLabel → 数组中城市置灰不可点，
-   *  名字后追加标记（订阅面板标记「已订阅」）。 */
+   *  opts.excludeName → 排除指定城市（默认当前主城市；传空串 = 全量展示）；
+   *  opts.candidateNames → 只保留数组内的城市（批量订阅候选名单）；
+   *  opts.markedNames / opts.markedLabel → 数组中城市加视觉标记并追加说明
+   *  （仍然可点击，点击后由回调按业务规则提示，如「已订阅」）。 */
   function buildCityGroupsHtml(opts) {
     opts = opts || {};
-    var disabled = opts.disabledNames || [];
-    var disabledLabel = opts.disabledLabel || "";
+    var marked = opts.markedNames || [];
+    var markedLabel = opts.markedLabel || "";
+    var candidates = opts.candidateNames || null;
     var groups = {};
     DATA.forEach(function (c, i) {
       if (!c || !c.name || c.name === opts.excludeName) { return; }
+      if (candidates && candidates.indexOf(c.name) < 0) { return; }
       var k = CITY_INITIALS[c.name] || "#";
       (groups[k] || (groups[k] = [])).push(i);
     });
@@ -2523,12 +2769,11 @@
       if (!idxs) { return acc; }
       acc += '<div class="letter-group" data-letter="' + L + '">' + L + "</div>";
       return acc + idxs.map(function (i) {
-        var off = disabled.indexOf(DATA[i].name) >= 0;
-        return '<button type="button" class="city-btn' + (off ? " is-disabled" : "") +
+        var mk = marked.indexOf(DATA[i].name) >= 0;
+        return '<button type="button" class="city-btn' + (mk ? " is-marked" : "") +
           '" data-index="' + i + '" data-name="' + esc(DATA[i].name) +
-          '" role="option" aria-selected="false"' +
-          (off ? ' disabled aria-disabled="true"' : "") + ">" +
-          esc(DATA[i].name) + (off ? esc(disabledLabel) : "") + "</button>";
+          '" role="option" aria-selected="false">' +
+          esc(DATA[i].name) + (mk ? esc(markedLabel) : "") + "</button>";
       }).join("");
     }, "");
 
@@ -2716,9 +2961,44 @@
   var cityPickerBound = false;
   var cityPickerCallback = null;
   var cityPickerReturnFocus = null;
+  var cityPickerMode = "single";        // "single" 选一个即关 / "multi" 多选 + 底部确认
+  var cityPickerOnConfirm = null;
+  var cityPickerPicked = [];
+
+  function updatePickerCount() {
+    var cnt = document.getElementById("cityPickerCount");
+    if (cnt) { cnt.textContent = cityPickerPicked.length ? "已选 " + cityPickerPicked.length + " 个" : "未选择"; }
+    var selAll = document.getElementById("cityPickerSelectAll");
+    if (selAll) {
+      var total = document.querySelectorAll("#pickCityList .city-btn[data-name]").length;
+      var allOn = total > 0 && cityPickerPicked.length === total;
+      selAll.textContent = allOn ? "取消全选" : "全选";
+      selAll.setAttribute("aria-pressed", allOn ? "true" : "false");
+    }
+  }
+
+  /** 全选 / 取消全选：只改当前列表内候选按钮的勾选态（当前城市与已订阅
+   *  城市不在候选列表中，天然不会被选中）。 */
+  function togglePickerSelectAll() {
+    var btns = Array.prototype.slice.call(document.querySelectorAll("#pickCityList .city-btn[data-name]"));
+    if (!btns.length) { return; }
+    var allOn = cityPickerPicked.length === btns.length;
+    cityPickerPicked = allOn ? [] : btns.map(function (b) { return b.dataset.name; });
+    btns.forEach(function (b) {
+      var on = !allOn;
+      b.classList.toggle("selected", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    updatePickerCount();
+  }
 
   function closeCityPicker() {
     var el = document.getElementById("cityPicker");
+    var footer = document.getElementById("cityPickerFooter");
+    if (footer) { footer.hidden = true; }
+    cityPickerMode = "single";
+    cityPickerOnConfirm = null;
+    cityPickerPicked = [];
     if (!el || !el.classList.contains("open")) { return; }
     el.classList.remove("open");
     el.setAttribute("aria-hidden", "true");
@@ -2731,16 +3011,22 @@
   }
 
   /** opts（可选）：noneLabel 覆盖首项文案（传 null 不显示）；
-   *  excludeName 覆盖默认排除（默认排除当前主城市）；
-   *  disabledNames / disabledLabel → 置灰项（订阅面板标记已订阅）。 */
+   *  excludeName 覆盖默认排除（默认排除当前主城市；空串 = 不排除）；
+   *  markedNames / markedLabel → 标记已订阅城市（仍可点击，由回调提示）；
+   *  mode: "multi" → 多选态（勾选不关窗，底部确认/取消，回调走 onConfirm）；
+   *  candidateNames → 仅列出数组内城市（批量场景的候选名单）。 */
   function openCityPicker(title, callback, opts) {
     var el = document.getElementById("cityPicker");
     var body = document.getElementById("pickCityList");
     var nav = document.getElementById("pickLetterNav");
     var head = document.getElementById("cityPickerTitle");
+    var footer = document.getElementById("cityPickerFooter");
     if (!el || !body || !nav) { return; }
     opts = opts || {};
+    cityPickerMode = opts.mode === "multi" ? "multi" : "single";
     cityPickerCallback = callback || null;
+    cityPickerOnConfirm = opts.onConfirm || null;
+    cityPickerPicked = [];
     cityPickerReturnFocus = document.activeElement;
 
     if (head) { head.textContent = title || "选择城市"; }
@@ -2749,8 +3035,9 @@
       excludeName: opts.excludeName === undefined
         ? (DATA[state.cityIndex] ? DATA[state.cityIndex].name : "")
         : opts.excludeName,
-      disabledNames: opts.disabledNames || null,
-      disabledLabel: opts.disabledLabel || ""
+      candidateNames: opts.candidateNames || null,
+      markedNames: opts.markedNames || null,
+      markedLabel: opts.markedLabel || ""
     });
     body.innerHTML = built.html;
     nav.innerHTML = buildLetterNavHtml(built.letters);
@@ -2758,6 +3045,11 @@
     Array.prototype.forEach.call(nav.querySelectorAll(".letter-btn"), function (b) {
       b.classList.remove("active");
     });
+
+    if (footer) {
+      footer.hidden = cityPickerMode !== "multi";
+      if (cityPickerMode === "multi") { updatePickerCount(); }
+    }
 
     el.classList.add("open");
     el.setAttribute("aria-hidden", "false");
@@ -2785,10 +3077,34 @@
     body.addEventListener("click", function (e) {
       var btn = e.target.closest ? e.target.closest(".city-btn") : null;
       if (!btn) { return; }
-      var cb = cityPickerCallback;
       var name = btn.dataset.name || "";
+      if (cityPickerMode === "multi") {
+        /* 多选态：点一下勾选/取消，不关窗；空名项（无）在多选中不展示 */
+        if (!name) { return; }
+        var pos = cityPickerPicked.indexOf(name);
+        if (pos >= 0) { cityPickerPicked.splice(pos, 1); } else { cityPickerPicked.push(name); }
+        var on = cityPickerPicked.indexOf(name) >= 0;
+        btn.classList.toggle("selected", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+        updatePickerCount();
+        return;
+      }
+      var cb = cityPickerCallback;
       closeCityPicker();
       if (cb) { cb(name); }
+    });
+
+    el.addEventListener("click", function (e) {
+      if (!e.target.closest) { return; }
+      /* 底部操作条：取消 = 本次勾选作废；确认 = 交出勾选名单（由调用方落盘） */
+      if (e.target.closest("#cityPickerCancel")) { closeCityPicker(); return; }
+      if (e.target.closest("#cityPickerSelectAll")) { togglePickerSelectAll(); return; }
+      if (e.target.closest("#cityPickerConfirm")) {
+        var picked = cityPickerPicked.slice();
+        var done = cityPickerOnConfirm;
+        closeCityPicker();
+        if (done) { done(picked); }
+      }
     });
 
     el.addEventListener("keydown", function (e) {
@@ -2842,7 +3158,8 @@
    *   · 事件卡片 → 非当前城市：切换该城数据（事件流立刻以该城置顶）；
    *     当前城市：仅「查看实况」按钮生效；
    *   · 事件卡「查看实况」按钮 → 选中该城并切回实况页；
-   *   · 对比行点击 / Enter / 空格 → renderAll 选中该城 → 跳转图表页；
+   *   · 对比行点击 / Enter / 空格 → 订阅行升级为当前城市（不跳页）；
+   *     当前城市行 → renderAll 选中该城 → 跳转图表页；
    *   · 逐小时卡片点击 → .now 高亮转移 + 轨道平滑居中到该列
    *     （钳制 [0, maxScroll]：首列回 0、末列贴最右）；
    *   · 指数页 3 个对比城市下拉 change → updateCompareSlot 渲染/收起对应
@@ -2897,17 +3214,54 @@
         return;
       }
 
-      /* 对比模块「订阅城市」入口：打开与搜索城市一致的 A-Z 面板
-         （已订阅项置灰标记「已订阅」），点选城市即完成订阅 */
+      /* 解锁后的批量入口：多选面板勾选 → 底部「确认」才落盘，「取消」丢弃。
+         候选名单：批量订阅 = 全部城市 − 当前 − 已订阅；批量删除 = 订阅列表。 */
+      if (e.target.closest("#batchSubscribeBtn")) {
+        var subsB = getSubscribedCities();
+        var curB = currentCity() ? currentCity().name : "";
+        var candidates = DATA.filter(function (c) {
+          return c && c.name && c.name !== curB && subsB.indexOf(c.name) < 0;
+        }).map(function (c) { return c.name; });
+        if (!candidates.length) { showSubscribeHint("所有城市都已订阅"); return; }
+        openCityPicker("批量订阅城市（可多选）", null, {
+          mode: "multi",
+          noneLabel: null,
+          excludeName: "",
+          candidateNames: candidates,
+          onConfirm: batchSubscribeCities
+        });
+        return;
+      }
+
+      if (e.target.closest("#batchRemoveBtn")) {
+        var subsD = getSubscribedCities();
+        if (!subsD.length) { showSubscribeHint("暂无订阅城市可删除"); return; }
+        openCityPicker("批量删除订阅（可多选）", null, {
+          mode: "multi",
+          noneLabel: null,
+          excludeName: "",
+          candidateNames: subsD.slice(),
+          onConfirm: batchRemoveCities
+        });
+        return;
+      }
+
+      /* 对比模块「订阅城市」入口：打开与搜索城市一致的 A-Z 面板。
+         游客满 2 个时点击 → 上限提示弹窗（移除已订阅 / 解锁VIP）。 */
       if (e.target.closest("#compareSubscribeBtn")) {
         var subsNow = getSubscribedCities();
-        if (subsNow.length >= SUBSCRIBE_MAX) {
-          showSubscribeHint("已达订阅上限（3个）");
+        if (!subscribeUnlocked && subsNow.length >= SUBSCRIBE_MAX) {
+          openUnlockModal("limit");
           return;
         }
         openCityPicker("订阅对比城市", function (name) {
           addSubscribedCity(name);
-        }, { noneLabel: null, disabledNames: subsNow.slice(), disabledLabel: "（已订阅）" });
+        }, {
+          noneLabel: null,
+          excludeName: "",                      // 保留全量城市，选中当前城市由校验提示
+          markedNames: subsNow.slice(),
+          markedLabel: "（已订阅）"
+        });
         return;
       }
 
@@ -2915,13 +3269,18 @@
       if (row) {
         var idx = parseInt(row.getAttribute("data-index"), 10);
         if (!isNaN(idx) && idx >= 0 && idx < DATA.length && DATA[idx]) {
-          // 1. 切换城市数据（renderAll 内部会置 state.cityIndex 并重渲染对比页）
-          state.cityIndex = idx;
-          renderAll(idx, true);
-          // 2. 同步自定义城市下拉触发器显示（本页无原生 #citySelect）
-          syncSelect(idx);
-          // 3. 跳转到图表页（PAGE_NAMES 用 "chart" 而非 "page-chart"）
-          switchTab("chart");
+          var rowName = DATA[idx].name;
+          var curNow = currentCity() ? currentCity().name : "";
+          if (rowName !== curNow && getSubscribedCities().indexOf(rowName) >= 0) {
+            // 订阅行：升级为当前城市（旧当前城市进订阅列表），停留在对比页
+            promoteSubscribedCity(rowName);
+          } else {
+            // 当前城市行：保持原行为 —— 切换数据并跳转图表页
+            state.cityIndex = idx;
+            renderAll(idx, true);
+            syncSelect(idx);
+            switchTab("chart");
+          }
         }
         return;
       }
@@ -3374,6 +3733,7 @@
     initRefresh();
     initLocate();
     initFeedback();
+    initUnlockModal();
 
     // 弧形时间轴心跳：每分钟重算一次（0.5s 缓动平滑移动，24:00 回起点）；
     // 实况页隐藏时 updateArc 内部直接跳过
