@@ -4,7 +4,7 @@ fetch_weather.py —— Open-Meteo 全国 34 城气象数据管线（期末课�
 职责：
   1. 读取 city_codes.json 的城市经纬度清单（已硬编码，缺坐标的城市会用
      地理编码端点自动补全，方便后续扩展城市时无需手动查坐标）；
-  2. 逐城「串行」请求三个 Open-Meteo 端点，全部无需 API Key、无反爬：
+  2. 逐城「并发」请求三个 Open-Meteo 端点（默认 6 线程），全部无需 API Key、无反爬：
        A. 预报端点     https://api.open-meteo.com/v1/forecast
           current 实况（气温/体感/湿度/气压/能见度/露点/风/UV/WMO 代码）
           + hourly 未来 24 小时 + daily 未来 7 天（含日出日落）；
@@ -24,9 +24,11 @@ fetch_weather.py —— Open-Meteo 全国 34 城气象数据管线（期末课�
 依赖：requests（唯一第三方依赖）
 """
 
+import concurrent.futures
 import json
 import os
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -47,8 +49,9 @@ JS_OUTPUT = "data.js"
 
 REQUEST_TIMEOUT = 15    # 单次请求超时秒数
 MAX_RETRIES = 2         # 首次失败后最多再重试 2 次（即每个端点最多尝试 3 次）
-RETRY_INTERVAL = 3.0    # 同一端点两次尝试之间的等待秒数
-CITY_INTERVAL = 1.5     # 相邻城市之间的间隔秒数：串行 + 延时，礼貌抓取
+RETRY_INTERVAL = 1.0    # 同一端点两次尝试之间的等待秒数（云端不限流，不必久等）
+CITY_INTERVAL = 0.15    # 并发模式下相邻任务的提交间隔秒数（轻微错峰，防止瞬时打满）
+MAX_WORKERS = 6         # 抓取线程数：GitHub Actions 云端 IP 限流宽容，6 线程即可 1 分钟内抓完
 HISTORY_YEARS = 5       # 历史对比端点回看年数
 
 # Open-Meteo 官方无 API Key、无反爬，但请求头仍按规范带上项目标识
@@ -331,13 +334,19 @@ def build_city_events(city_name, current, now_dt):
 # ---------------------------------------------------------------------------
 
 class EndpointStats:
-    """三个端点的请求计数，脚本末尾打印摘要用。"""
+    """三个端点的请求计数，脚本末尾打印摘要用（多线程共用，计数加锁）。"""
 
     def __init__(self):
         self.forecast = {"ok": 0, "fail": 0}
         self.air = {"ok": 0, "fail": 0}
         self.archive = {"ok": 0, "fail": 0}
         self.geocoding = {"ok": 0, "fail": 0}
+        self._lock = threading.Lock()
+
+    def bump(self, endpoint_key, field):
+        """线程安全地把某个端点的计数 +1。"""
+        with self._lock:
+            getattr(self, endpoint_key)[field] += 1
 
     def summary_lines(self):
         return [
@@ -350,10 +359,10 @@ class EndpointStats:
 
 def get_json(session, url, params, endpoint_key, stats):
     """
-    发起一次 GET 并解析 JSON，内置「首次 + 最多 2 次重试」（间隔 3 秒）。
+    发起一次 GET 并解析 JSON，内置「首次 + 最多 2 次重试」（间隔 1 秒）。
 
     彻底失败返回 None；单个端点失败不会中断整个脚本，由调用方把该城市
-    相关字段置为 null。
+    相关字段置为 null。session 须由调用线程独占（见 thread_session）。
     """
     attempts = MAX_RETRIES + 1
     for attempt in range(1, attempts + 1):
@@ -363,13 +372,13 @@ def get_json(session, url, params, endpoint_key, stats):
             payload = resp.json()
             if payload.get("error"):
                 raise ValueError(f"接口返回错误: {payload.get('reason')}")
-            getattr(stats, endpoint_key)["ok"] += 1
+            stats.bump(endpoint_key, "ok")
             return payload
         except (requests.RequestException, ValueError, KeyError) as exc:
             print(f"[WARN] {endpoint_key} 第 {attempt}/{attempts} 次失败: {exc}")
             if attempt < attempts:
                 time.sleep(RETRY_INTERVAL)
-    getattr(stats, endpoint_key)["fail"] += 1
+    stats.bump(endpoint_key, "fail")
     return None
 
 
@@ -381,11 +390,11 @@ def get_json_no_retry(session, url, params, stats):
         payload = resp.json()
         if payload.get("error"):
             raise ValueError(f"接口返回错误: {payload.get('reason')}")
-        stats.geocoding["ok"] += 1
+        stats.bump("geocoding", "ok")
         return payload
     except (requests.RequestException, ValueError, KeyError) as exc:
         print(f"[WARN] geocoding 失败: {exc}")
-        stats.geocoding["fail"] += 1
+        stats.bump("geocoding", "fail")
         return None
 
 
@@ -600,8 +609,19 @@ def normalize_history(payload, today):
 
 
 # ---------------------------------------------------------------------------
-# 城市级抓取（串行 + 延时 + 重试）
+# 城市级抓取（并发 + 重试）
 # ---------------------------------------------------------------------------
+
+_thread_local = threading.local()
+
+
+def thread_session():
+    """每个线程复用一条独立 Session（requests.Session 非线程安全）。"""
+    session = getattr(_thread_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        _thread_local.session = session
+    return session
 
 def fetch_city(session, city, stats, today):
     """
@@ -655,35 +675,52 @@ def fetch_city(session, city, stats, today):
 
 def fetch_all(cities, stats, today):
     """
-    顺序抓取所有城市：复用同一个 Session，城市之间 sleep 1.5 秒，
-    单城市失败不中断，返回 (成功记录列表, 失败城市列表, 事件列表)。
+    并发抓取所有城市：ThreadPoolExecutor（MAX_WORKERS 线程）提交任务，
+    任务间按 CITY_INTERVAL 轻微错峰；单城市失败不中断。
+    executor 结果按提交顺序收集，记录顺序与 city_codes.json 保持一致。
+    返回 (成功记录列表, 失败城市列表, 事件列表)。
     事件由规则引擎按每城实况生成（1-2 条/城），收集进同一全局列表。
     """
-    session = requests.Session()
     records, failed, events = [], [], []
-    for index, city in enumerate(cities):
-        if index:
-            time.sleep(CITY_INTERVAL)
+    print_lock = threading.Lock()
+
+    def work(city):
         try:
-            record = fetch_city(session, city, stats, today)
+            record = fetch_city(thread_session(), city, stats, today)
         except Exception as exc:  # 任何未预期异常都不应中断整轮抓取
-            print(f"[FAIL] {city['city']} 发生未预期异常: {exc}")
-            failed.append(city["city"])
-            continue
-        cur = record["current"]
-        if cur and cur["temp"] is not None:
-            records.append(record)
-            events.extend(build_city_events(city["city"], cur, today))
-            print(
-                f"[OK] {city['city']} {cur['temp']}℃ {cur['weatherText'] or '—'} | "
-                f"体感 {cur['feelsLike']} 湿度 {cur['humidity']}% 气压 {cur['pressure']}hPa "
-                f"能见度 {cur['visibility']}km 露点 {cur['dewPoint']} "
-                f"{cur['windDir']} {cur['windSpeed']}km/h UV {cur['uv']} | "
-                f"AQI {record['air']['usAqi'] if record['air'] else None}"
-            )
-        else:
-            failed.append(city["city"])
-            print(f"[FAIL] {city['city']} 预报端点无有效数据，跳过")
+            return city, None, exc
+        return city, record, None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        futures = []
+        for index, city in enumerate(cities):
+            if index:
+                time.sleep(CITY_INTERVAL)
+            futures.append(pool.submit(work, city))
+
+        for future in futures:
+            city, record, exc = future.result()
+            if exc is not None:
+                with print_lock:
+                    print(f"[FAIL] {city['city']} 发生未预期异常: {exc}")
+                failed.append(city["city"])
+                continue
+            cur = record["current"]
+            if cur and cur["temp"] is not None:
+                records.append(record)
+                events.extend(build_city_events(city["city"], cur, today))
+                with print_lock:
+                    print(
+                        f"[OK] {city['city']} {cur['temp']}℃ {cur['weatherText'] or '—'} | "
+                        f"体感 {cur['feelsLike']} 湿度 {cur['humidity']}% 气压 {cur['pressure']}hPa "
+                        f"能见度 {cur['visibility']}km 露点 {cur['dewPoint']} "
+                        f"{cur['windDir']} {cur['windSpeed']}km/h UV {cur['uv']} | "
+                        f"AQI {record['air']['usAqi'] if record['air'] else None}"
+                    )
+            else:
+                failed.append(city["city"])
+                with print_lock:
+                    print(f"[FAIL] {city['city']} 预报端点无有效数据，跳过")
     return records, failed, events
 
 
@@ -774,7 +811,7 @@ def main(output_dir="."):
         return 1
 
     started = time.time()
-    print(f"开始抓取 {len(cities)} 座城市（串行，城市间隔 {CITY_INTERVAL}s，"
+    print(f"开始抓取 {len(cities)} 座城市（并发 {MAX_WORKERS} 线程，提交间隔 {CITY_INTERVAL}s，"
           f"重试 {MAX_RETRIES} 次/端点）...")
     records, failed, events = fetch_all(cities, stats, datetime.now(BEIJING_TZ))
 
